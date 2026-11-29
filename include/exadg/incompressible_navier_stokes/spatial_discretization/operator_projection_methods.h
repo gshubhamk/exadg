@@ -132,6 +132,16 @@ public:
   update_after_grid_motion(bool const update_matrix_free) override;
 
   /*
+   * Wall times of the pressure Poisson solver, including the per-level multigrid timings if ExaDG
+   * is compiled with EXADG_MULTIGRID_TIMING.
+   */
+  std::shared_ptr<TimerTree>
+  get_pressure_poisson_solver_timings() const
+  {
+    return pressure_poisson_solver->get_timings();
+  }
+
+  /*
    * Pressure Poisson equation: This function evaluates the inhomogeneous parts of boundary face
    * integrals of the negative Laplace operator and adds the result to the dst-vector.
    */

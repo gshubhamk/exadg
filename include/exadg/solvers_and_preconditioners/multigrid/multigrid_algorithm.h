@@ -36,12 +36,12 @@
 #include <exadg/utilities/timer_tree.h>
 
 /*
- * Activate timings if desired.
+ * Per-level timings of the V-cycle. Off by default; activate by compiling ExaDG with
+ * -DEXADG_MULTIGRID_TIMING=1 (e.g. in CMAKE_CXX_FLAGS). The TimerTree prints the MPI average of
+ * the wall times, which include the time spent waiting in the communication of each level.
  */
-#define ENABLE_TIMING false
-
-#ifndef ENABLE_TIMING
-#  define ENABLE_TIMING false
+#ifndef EXADG_MULTIGRID_TIMING
+#  define EXADG_MULTIGRID_TIMING 0
 #endif
 
 namespace ExaDG
@@ -82,13 +82,29 @@ public:
     }
 
     timer_tree = std::make_shared<TimerTree>();
+
+    level_names.resize(maxlevel + 1);
+    for(unsigned int level = minlevel; level <= maxlevel; ++level)
+      level_names[level] = "level " + std::to_string(level) + " (" +
+                           std::to_string(solution[level].size()) + " DoFs)";
+  }
+
+  /**
+   * Replace the label of a level in the timer output, e.g. by one that contains the h-level and
+   * the polynomial degree.
+   */
+  void
+  set_level_name(unsigned int const level, std::string const & name)
+  {
+    AssertIndexRange(level, level_names.size());
+    level_names[level] = name;
   }
 
   template<class OtherVectorType>
   void
   vmult(OtherVectorType & dst, OtherVectorType const & src) const
   {
-#if ENABLE_TIMING
+#if EXADG_MULTIGRID_TIMING
     dealii::Timer timer;
 #endif
 
@@ -102,7 +118,7 @@ public:
 
     dst.copy_locally_owned_data_from(solution[maxlevel]);
 
-#if ENABLE_TIMING
+#if EXADG_MULTIGRID_TIMING
     timer_tree->insert({"Multigrid"}, timer.wall_time());
 #endif
   }
@@ -172,29 +188,31 @@ private:
   void
   v_cycle(unsigned int const level, bool const multigrid_is_a_solver) const
   {
-#if ENABLE_TIMING
-    dealii::Timer timer;
+#if EXADG_MULTIGRID_TIMING
+    dealii::Timer      timer;
+    std::string const & name = level_names[level];
+    auto const          lap  = [&](char const * phase) {
+      double const t = timer.wall_time();
+      timer_tree->insert({"Multigrid", name, phase}, t);
+      timer_tree->insert({"Multigrid", name}, t);
+      timer.restart();
+    };
+#  define EXADG_MG_LAP(phase) lap(phase)
+#else
+#  define EXADG_MG_LAP(phase) \
+    do                        \
+    {                         \
+    } while(false)
 #endif
 
     // call coarse grid solver
     if(level == minlevel)
     {
-#if ENABLE_TIMING
-      timer.restart();
-#endif
-
       (*coarse)(level, solution[level], defect[level]);
-
-#if ENABLE_TIMING
-      timer_tree->insert({"Multigrid", "level " + std::to_string(level)}, timer.wall_time());
-#endif
+      EXADG_MG_LAP("Coarse-grid solver");
     }
     else
     {
-#if ENABLE_TIMING
-      timer.restart();
-#endif
-
       // pre-smoothing
       if(multigrid_is_a_solver)
       {
@@ -210,33 +228,33 @@ private:
         // the first iteration of the smoother).
         (*smoother)[level]->vmult(solution[level], defect[level]);
       }
+      EXADG_MG_LAP("Pre-smoothing");
 
-      // restriction
+      // residual
       (*matrix)[level]->vmult_interface_down(t[level], solution[level]);
       t[level].sadd(-1.0, 1.0, defect[level]);
-      transfer.restrict_and_add(level, defect[level - 1], t[level]);
+      EXADG_MG_LAP("Residual");
 
-#if ENABLE_TIMING
-      timer_tree->insert({"Multigrid", "level " + std::to_string(level)}, timer.wall_time());
-#endif
+      // restriction
+      transfer.restrict_and_add(level, defect[level - 1], t[level]);
+      EXADG_MG_LAP("Restriction");
 
       // coarse grid correction
       v_cycle(level - 1, false);
-
-#if ENABLE_TIMING
+#if EXADG_MULTIGRID_TIMING
       timer.restart();
 #endif
 
       // prolongation
       transfer.prolongate_and_add(level, solution[level], solution[level - 1]);
+      EXADG_MG_LAP("Prolongation");
 
       // post-smoothing
       (*smoother)[level]->step(solution[level], defect[level]);
-
-#if ENABLE_TIMING
-      timer_tree->insert({"Multigrid", "level " + std::to_string(level)}, timer.wall_time());
-#endif
+      EXADG_MG_LAP("Post-smoothing");
     }
+
+#undef EXADG_MG_LAP
   }
 
   /**
@@ -290,6 +308,11 @@ private:
   unsigned int const n_cycles;
 
   std::shared_ptr<TimerTree> timer_tree;
+
+  /**
+   * Labels of the levels in the timer output.
+   */
+  std::vector<std::string> level_names;
 };
 
 } // namespace ExaDG

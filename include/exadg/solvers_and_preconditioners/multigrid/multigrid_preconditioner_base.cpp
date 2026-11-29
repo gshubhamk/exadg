@@ -879,6 +879,19 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::initialize_multigrid_
 {
   multigrid_algorithm = std::make_shared<MultigridAlgorithm<VectorTypeMG, Operator, Smoother>>(
     operators, *coarse_grid_solver, *transfers, smoothers, mpi_comm);
+
+  // labels for the per-level timings (only printed with EXADG_MULTIGRID_TIMING)
+  for(unsigned int level = 0; level < level_info.size(); ++level)
+  {
+    VectorTypeMG tmp;
+    operators[level]->initialize_dof_vector(tmp);
+    multigrid_algorithm->set_level_name(level,
+                                        "level " + std::to_string(level) + " (h" +
+                                          std::to_string(level_info[level].h_level()) + " k" +
+                                          std::to_string(level_info[level].degree()) +
+                                          (level_info[level].is_dg() ? " DG, " : " CG, ") +
+                                          std::to_string(tmp.size()) + " DoFs)");
+  }
 }
 
 template class MultigridPreconditionerBase<2, float>;

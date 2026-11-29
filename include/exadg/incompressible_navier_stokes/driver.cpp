@@ -329,6 +329,20 @@ Driver<dim, Number>::print_performance_results(double const total_time) const
   pcout << std::endl << "Timings for level 2:" << std::endl;
   timer_tree.print_level(pcout, 2);
 
+  // Pressure Poisson solver of projection methods, with the per-level multigrid timings if ExaDG
+  // is compiled with EXADG_MULTIGRID_TIMING
+  if(auto const projection_operator =
+       std::dynamic_pointer_cast<OperatorProjectionMethods<dim, Number>>(pde_operator))
+  {
+    auto const pressure_timings = projection_operator->get_pressure_poisson_solver_timings();
+    for(unsigned int level = 1; level <= pressure_timings->get_max_level(); ++level)
+    {
+      pcout << std::endl
+            << "Timings of pressure Poisson solver for level " << level << ":" << std::endl;
+      pressure_timings->print_level(pcout, level);
+    }
+  }
+
   // Throughput in DoFs/s per time step per core
   dealii::types::global_dof_index const DoFs = pde_operator->get_number_of_dofs();
   unsigned int const N_mpi_processes         = dealii::Utilities::MPI::n_mpi_processes(mpi_comm);

@@ -1,0 +1,34 @@
+{
+    "General": {
+        "Precision": "double",
+        "Dim": "3",
+        "IsTest": "false"
+    },
+    "SpatialResolution": {
+        "DegreeMin": "3",
+        "DegreeMax": "3",
+        "RefineSpaceMin": "4",
+        "RefineSpaceMax": "4"
+    },
+    "TemporalResolution": {
+        "RefineTimeMin": "0",
+        "RefineTimeMax": "0"
+    },
+    "Application": {
+        "MeshType": "Cartesian",
+        "NCoarseCells1D": "1",
+        "ExploitSymmetry": "false",
+        "MovingMesh": "false",
+        "Inviscid": "false",
+        "ReynoldsNumber": "1600.0",
+        "WriteRestart": "false",
+        "ReadRestart": "false",
+        "EndTime": "20.0",
+        "MaxTimeSteps": "100"
+    },
+    "Output": {
+        "OutputDirectory": "output/tgv_cs/",
+        "OutputName": "Re1600",
+        "WriteOutput": "false"
+    }
+}
