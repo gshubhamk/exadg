@@ -121,6 +121,15 @@ public:
       prm.add_parameter("MaxTimeSteps",
                         max_number_of_time_steps,
                         "Maximum number of time steps (for solver benchmarking).");
+      prm.add_parameter("CreateCoarseTriangulations",
+                        create_coarse_triangulations,
+                        "Pressure MG: repartition coarse levels to fewer ranks (agglomeration).");
+      prm.add_parameter("StaleGhostMaxLevel",
+                        stale_ghost_max_level,
+                        "Pressure MG: stale ghosts in the smoother on levels 1..this (0 = off).");
+      prm.add_parameter("StaleGhostExchangePeriod",
+                        stale_ghost_exchange_period,
+                        "Pressure MG: ghost exchange in every n-th product of a smoother call.");
     }
     prm.leave_subsection();
   }
@@ -197,6 +206,8 @@ private:
 
     // SPATIAL DISCRETIZATION
     this->param.grid.triangulation_type = TriangulationType::Distributed;
+    // coarse-level agglomeration: separate coarse triangulations, repartitioned to fewer ranks
+    this->param.grid.create_coarse_triangulations = create_coarse_triangulations;
     this->param.spatial_discretization  = SpatialDiscretization::L2;
     this->param.degree_p                = DegreePressure::MixedOrder;
 
@@ -248,6 +259,9 @@ private:
       SolverData(1000, ABS_TOL, REL_TOL, LinearSolver::CG, 100);
     this->param.preconditioner_pressure_poisson      = PreconditionerPressurePoisson::Multigrid;
     this->param.multigrid_data_pressure_poisson.type = MultigridType::cphMG;
+    this->param.multigrid_data_pressure_poisson.stale_ghost_max_level = stale_ghost_max_level;
+    this->param.multigrid_data_pressure_poisson.stale_ghost_exchange_period =
+      stale_ghost_exchange_period;
 
     // projection step
     this->param.solver_data_projection    = SolverData(1000, ABS_TOL, REL_TOL, LinearSolver::CG);
@@ -560,6 +574,11 @@ private:
   double       end_time_in_characteristic_times = 20.0;
   double       end_time = end_time_in_characteristic_times * characteristic_time;
   unsigned int max_number_of_time_steps          = 1000000000; // effectively unlimited
+
+  // communication-avoiding smoothing in the pressure multigrid (0 = off)
+  unsigned int stale_ghost_max_level       = 0;
+  unsigned int stale_ghost_exchange_period = 1000;
+  bool         create_coarse_triangulations = false;
   double const left = -dealii::numbers::PI * L, right = dealii::numbers::PI * L;
 
   // viscosity

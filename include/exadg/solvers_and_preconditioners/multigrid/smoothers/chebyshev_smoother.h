@@ -22,6 +22,9 @@
 #ifndef EXADG_SOLVERS_AND_PRECONDITIONERS_MULTIGRID_SMOOTHERS_CHEBYSHEV_SMOOTHER_H_
 #define EXADG_SOLVERS_AND_PRECONDITIONERS_MULTIGRID_SMOOTHERS_CHEBYSHEV_SMOOTHER_H_
 
+// C/C++
+#include <functional>
+
 // deal.II
 #include <deal.II/lac/precondition.h>
 
@@ -79,6 +82,9 @@ public:
   void
   vmult(VectorType & dst, VectorType const & src) const final
   {
+    if(before_application)
+      before_application();
+
     if(data.preconditioner == PreconditionerSmoother::PointJacobi)
     {
       chebyshev_point_jacobi->vmult(dst, src);
@@ -100,6 +106,9 @@ public:
   void
   step(VectorType & dst, VectorType const & src) const final
   {
+    if(before_application)
+      before_application();
+
     if(data.preconditioner == PreconditionerSmoother::PointJacobi)
     {
       chebyshev_point_jacobi->step(dst, src);
@@ -118,11 +127,33 @@ public:
     }
   }
 
+  /**
+   * Function called at the beginning of each smoother application (vmult() and step()), e.g. to
+   * reset a communication-avoiding operator.
+   */
+  void
+  set_before_application(std::function<void()> const & function)
+  {
+    before_application = function;
+  }
+
+  /**
+   * Function called in update(), before the eigenvalues are re-estimated.
+   */
+  void
+  set_on_update(std::function<void()> const & function)
+  {
+    on_update = function;
+  }
+
   void
   update() final
   {
     AssertThrow(underlying_operator != nullptr,
                 dealii::ExcMessage("Pointer underlying_operator is uninitialized."));
+
+    if(on_update)
+      on_update();
 
     if(data.preconditioner == PreconditionerSmoother::PointJacobi)
     {
@@ -212,6 +243,9 @@ public:
 private:
   Operator const * underlying_operator;
   AdditionalData   data;
+
+  std::function<void()> before_application;
+  std::function<void()> on_update;
 
   std::shared_ptr<ChebyshevPointJacobi>     chebyshev_point_jacobi;
   std::shared_ptr<ChebyshevBlockJacobi>     chebyshev_block_jacobi;

@@ -262,7 +262,9 @@ struct MultigridData
       p_sequence(PSequenceType::Bisect),
       min_degree_matrix_free(1),
       smoother_data(SmootherData()),
-      coarse_problem(CoarseGridData())
+      coarse_problem(CoarseGridData()),
+      stale_ghost_max_level(0),
+      stale_ghost_exchange_period(1000)
   {
   }
 
@@ -281,6 +283,12 @@ struct MultigridData
     smoother_data.print(pcout);
 
     coarse_problem.print(pcout);
+
+    if(stale_ghost_max_level > 0)
+    {
+      print_parameter(pcout, "Stale ghosts in smoother up to level", stale_ghost_max_level);
+      print_parameter(pcout, "Stale ghosts exchange period", stale_ghost_exchange_period);
+    }
   }
 
   bool
@@ -310,6 +318,15 @@ struct MultigridData
 
   // Coarse grid problem
   CoarseGridData coarse_problem;
+
+  // Communication-avoiding smoothing (Chebyshev smoother only): on the multigrid levels
+  // 1, ..., stale_ghost_max_level (0 = coarsest level, which is the coarse-grid solver), the ghost
+  // values of the smoother's matrix-vector products are only exchanged in every
+  // stale_ghost_exchange_period-th product of a smoother application, and reused otherwise.
+  // stale_ghost_max_level = 0 switches this off. A period larger than the number of products per
+  // smoother application means one exchange per application.
+  unsigned int stale_ghost_max_level;
+  unsigned int stale_ghost_exchange_period;
 };
 
 } // namespace ExaDG

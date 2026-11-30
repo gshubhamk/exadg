@@ -349,6 +349,10 @@ private:
 
   dealii::MGLevelObject<std::shared_ptr<Smoother>> smoothers;
 
+  // communication-avoiding wrappers of the level operators used by the smoothers (only on the
+  // levels selected by MultigridData::stale_ghost_max_level, nullptr otherwise)
+  dealii::MGLevelObject<std::shared_ptr<Operator>> smoother_operators;
+
   std::shared_ptr<CoarseGridSolverBase<Operator>> coarse_grid_solver;
 
   std::shared_ptr<MultigridAlgorithm<VectorTypeMG, Operator, Smoother>> multigrid_algorithm;

@@ -38,6 +38,7 @@
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/cg_smoother.h>
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/chebyshev_smoother.h>
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/gmres_smoother.h>
+#include <exadg/solvers_and_preconditioners/multigrid/stale_ghost_operator.h>
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/jacobi_smoother.h>
 #include <exadg/solvers_and_preconditioners/multigrid/transfer.h>
 #include <exadg/solvers_and_preconditioners/utilities/compute_eigenvalues.h>
@@ -428,8 +429,6 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::
 
       auto affine_constraints_own = new dealii::AffineConstraints<MultigridNumber>();
 
-      AssertThrow(is_singular == false, dealii::ExcNotImplemented());
-
       dealii::IndexSet const locally_relevant_dofs =
         dealii::DoFTools::extract_locally_relevant_dofs(*dof_handler);
       affine_constraints_own->reinit(dof_handler->locally_owned_dofs(), locally_relevant_dofs);
@@ -490,6 +489,32 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::
 
         dealii::VectorTools::interpolate_boundary_values(
           mapping_dummy, *dof_handler, it.first, zero_function, *affine_constraints_own, mask);
+      }
+
+      // singular operator (e.g. pure Neumann/periodic pressure Poisson problem): constrain the
+      // zeroth DoF in the continuous case, as ConstraintUtil::add_constraints() does for a single
+      // triangulation (the mean value constraint is applied in the DG case). If DoF 0 is a
+      // periodic DoF, we take the DoF on the other side.
+      if(is_singular and not(level.is_dg()) and affine_constraints_own->can_store_line(0))
+      {
+        dealii::types::global_dof_index line_index = 0;
+        while(true)
+        {
+          auto const * lines = affine_constraints_own->get_constraint_entries(line_index);
+
+          if(lines == nullptr)
+          {
+            affine_constraints_own->add_line(line_index);
+            break;
+          }
+          else
+          {
+            AssertThrow(lines->size() == 1 and std::abs((*lines)[0].second - 1.) < 1e-15,
+                        dealii::ExcMessage("Periodic index expected, bailing out"));
+
+            line_index = (*lines)[0].first;
+          }
+        }
       }
 
       affine_constraints_own->close();
@@ -649,7 +674,10 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::initialize_smoothers(
   bool const initialize_preconditioner)
 {
   if(get_number_of_levels() >= 2)
+  {
     this->smoothers.resize(1, get_number_of_levels() - 1);
+    this->smoother_operators.resize(1, get_number_of_levels() - 1);
+  }
 
   for_all_smoothing_levels([&](unsigned int const level) {
     this->initialize_smoother(*this->operators[level], level, initialize_preconditioner);
@@ -729,7 +757,23 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::initialize_smoother(
         data.smoother_data.iterations_eigenvalue_estimation;
 
       std::shared_ptr<Chebyshev> smoother = std::dynamic_pointer_cast<Chebyshev>(smoothers[level]);
-      smoother->setup(mg_operator, initialize_preconditioner, smoother_data);
+
+      if(level <= data.stale_ghost_max_level)
+      {
+        // communication-avoiding smoothing with stale ghost values
+        auto const stale_operator =
+          std::make_shared<StaleGhostOperator<dim, MultigridNumber>>(
+            mg_operator, data.stale_ghost_exchange_period);
+        smoother_operators[level] = stale_operator;
+
+        smoother->setup(*stale_operator, initialize_preconditioner, smoother_data);
+        smoother->set_before_application([stale_operator]() { stale_operator->begin_smoothing(); });
+        smoother->set_on_update([stale_operator]() { stale_operator->reset(); });
+      }
+      else
+      {
+        smoother->setup(mg_operator, initialize_preconditioner, smoother_data);
+      }
       break;
     }
     case MultigridSmoother::GMRES:
