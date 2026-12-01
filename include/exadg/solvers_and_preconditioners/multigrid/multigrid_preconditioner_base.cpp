@@ -491,30 +491,53 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::
           mapping_dummy, *dof_handler, it.first, zero_function, *affine_constraints_own, mask);
       }
 
-      // singular operator (e.g. pure Neumann/periodic pressure Poisson problem): constrain the
-      // zeroth DoF in the continuous case, as ConstraintUtil::add_constraints() does for a single
+      // singular operator (e.g. pure Neumann/periodic pressure Poisson problem): constrain one DoF
+      // in the continuous case, as ConstraintUtil::add_constraints() does for a single
       // triangulation (the mean value constraint is applied in the DG case). If DoF 0 is a
-      // periodic DoF, we take the DoF on the other side.
-      if(is_singular and not(level.is_dg()) and affine_constraints_own->can_store_line(0))
+      // periodic DoF, we take the DoF on the other side. On repartitioned (agglomerated) coarse
+      // triangulations, a rank that only has DoF 0 as a ghost may not know its periodicity
+      // constraint. Hence, only the owner of DoF 0 follows the periodic chain and broadcasts the
+      // chosen DoF, so that all ranks constrain the same DoF.
+      if(is_singular and not(level.is_dg()))
       {
-        dealii::types::global_dof_index line_index = 0;
-        while(true)
-        {
-          auto const * lines = affine_constraints_own->get_constraint_entries(line_index);
+        auto const follow_chain = [&]() {
+          dealii::types::global_dof_index line_index = 0;
+          while(true)
+          {
+            auto const * lines = affine_constraints_own->get_constraint_entries(line_index);
+            if(lines == nullptr)
+              return line_index;
 
-          if(lines == nullptr)
-          {
-            affine_constraints_own->add_line(line_index);
-            break;
-          }
-          else
-          {
             AssertThrow(lines->size() == 1 and std::abs((*lines)[0].second - 1.) < 1e-15,
                         dealii::ExcMessage("Periodic index expected, bailing out"));
-
             line_index = (*lines)[0].first;
           }
-        }
+        };
+
+        MPI_Comm const comm = dof_handler->get_mpi_communicator();
+
+        dealii::types::global_dof_index const owner_choice =
+          dof_handler->locally_owned_dofs().is_element(0) ? follow_chain() : 0;
+        dealii::types::global_dof_index const fixed_dof =
+          dealii::Utilities::MPI::max(owner_choice, comm);
+
+        // diagnostics: which DoF would each rank have chosen locally (previous implementation)?
+        bool const                            can_store_0 = affine_constraints_own->can_store_line(0);
+        dealii::types::global_dof_index const local_choice =
+          can_store_0 ? follow_chain() : dealii::numbers::invalid_dof_index;
+        dealii::types::global_dof_index const min_local =
+          dealii::Utilities::MPI::min(local_choice, comm);
+        dealii::types::global_dof_index const max_local = dealii::Utilities::MPI::max(
+          can_store_0 ? local_choice : dealii::types::global_dof_index(0), comm);
+        if(dealii::Utilities::MPI::this_mpi_process(comm) == 0 and
+           (min_local != fixed_dof or max_local != fixed_dof))
+          std::cout << "  Singular operator, level " << l << ": constrain DoF " << fixed_dof
+                    << " (local choices would have been inconsistent: " << min_local << " .. "
+                    << max_local << ")" << std::endl;
+
+        if(affine_constraints_own->can_store_line(fixed_dof) and
+           not affine_constraints_own->is_constrained(fixed_dof))
+          affine_constraints_own->add_line(fixed_dof);
       }
 
       affine_constraints_own->close();
