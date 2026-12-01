@@ -83,7 +83,8 @@ enum class MultigridCoarseGridSolver
   Chebyshev,
   CG,
   GMRES,
-  AMG
+  AMG,
+  ReplicatedDirect
 };
 
 enum class MultigridCoarseGridPreconditioner

@@ -106,7 +106,7 @@ public:
       prm.add_parameter("NCoarseCells1D",
                         n_subdivisions_1d_hypercube,
                         "Number of cells per direction on coarse grid.",
-                        dealii::Patterns::Integer(1, 5));
+                        dealii::Patterns::Integer(1, 64));
       prm.add_parameter("ExploitSymmetry",
                         exploit_symmetry,
                         "Exploit symmetry and reduce DoFs by a factor of 8?");
@@ -136,6 +136,11 @@ public:
       prm.add_parameter("StaleGhostExchangePeriod",
                         stale_ghost_exchange_period,
                         "Pressure MG: ghost exchange in every n-th product of a smoother call.");
+      prm.add_parameter("CoarseSolverReplicatedDirect",
+                        coarse_solver_replicated_direct,
+                        "Pressure MG: exact coarse solve, LU-factorized redundantly on all ranks "
+                        "(one allgather per coarse solve). Use with a coarse mesh of a few "
+                        "hundred cells (NCoarseCells1D).");
       prm.add_parameter("PressureSolverFGMRES",
                         pressure_solver_fgmres,
                         "Pressure Poisson: FGMRES instead of CG (needed for non-symmetric "
@@ -275,6 +280,9 @@ private:
                  100);
     this->param.preconditioner_pressure_poisson      = PreconditionerPressurePoisson::Multigrid;
     this->param.multigrid_data_pressure_poisson.type = MultigridType::cphMG;
+    if(coarse_solver_replicated_direct)
+      this->param.multigrid_data_pressure_poisson.coarse_problem.solver =
+        MultigridCoarseGridSolver::ReplicatedDirect;
     this->param.multigrid_data_pressure_poisson.stale_ghost_max_level = stale_ghost_max_level;
     this->param.multigrid_data_pressure_poisson.stale_ghost_exchange_period =
       stale_ghost_exchange_period;
@@ -596,6 +604,7 @@ private:
   unsigned int stale_ghost_exchange_period = 1000;
   bool         create_coarse_triangulations = false;
   bool         pressure_solver_fgmres       = false;
+  bool         coarse_solver_replicated_direct = false;
   unsigned int coarse_grain_size            = 200;
   unsigned int coarse_max_growth            = 8;
   double const left = -dealii::numbers::PI * L, right = dealii::numbers::PI * L;

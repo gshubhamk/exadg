@@ -38,6 +38,7 @@
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/cg_smoother.h>
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/chebyshev_smoother.h>
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/gmres_smoother.h>
+#include <exadg/solvers_and_preconditioners/multigrid/replicated_direct_coarse_solver.h>
 #include <exadg/solvers_and_preconditioners/multigrid/stale_ghost_operator.h>
 #include <exadg/solvers_and_preconditioners/multigrid/smoothers/jacobi_smoother.h>
 #include <exadg/solvers_and_preconditioners/multigrid/transfer.h>
@@ -912,6 +913,14 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::initialize_coarse_sol
         AssertThrow(false, dealii::ExcNotImplemented());
       }
 
+      break;
+    }
+    case MultigridCoarseGridSolver::ReplicatedDirect:
+    {
+      coarse_grid_solver =
+        std::make_shared<MGCoarseReplicatedDirect<Operator>>(coarse_operator,
+                                                             initialize_preconditioners,
+                                                             mpi_comm);
       break;
     }
     default:
