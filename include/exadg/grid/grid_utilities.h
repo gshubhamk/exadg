@@ -314,7 +314,9 @@ create_coarse_triangulations_automatically_from_fine_triangulation(
       dealii::MGTransferGlobalCoarseningTools::create_geometric_coarsening_sequence(
         fine_triangulation,
         BalancedGranularityPartitionPolicy<dim>(
-          dealii::Utilities::MPI::n_mpi_processes(fine_triangulation.get_mpi_communicator())));
+          dealii::Utilities::MPI::n_mpi_processes(fine_triangulation.get_mpi_communicator()),
+          data.coarse_grain_size,
+          data.coarse_max_growth));
   }
   else
   {

@@ -92,7 +92,9 @@ struct GridData
       partitioning_type(PartitioningType::Metis),
       n_refine_global(0),
       file_name(),
-      create_coarse_triangulations(false)
+      create_coarse_triangulations(false),
+      coarse_grain_size(200),
+      coarse_max_growth(8)
   {
   }
 
@@ -117,6 +119,12 @@ struct GridData
       print_parameter(pcout, "Grid file name", file_name);
 
     print_parameter(pcout, "Create coarse triangulations", create_coarse_triangulations);
+
+    if(create_coarse_triangulations and triangulation_type == TriangulationType::Distributed)
+    {
+      print_parameter(pcout, "Coarse levels: min. cells per rank", coarse_grain_size);
+      print_parameter(pcout, "Coarse levels: max. rank reduction", coarse_max_growth);
+    }
   }
 
   TriangulationType triangulation_type;
@@ -143,6 +151,13 @@ struct GridData
   // This parameter needs to be set to true if one wants to use h-multigrid methods for
   // locally-refined hypercube meshes or non-hypercube meshes.
   bool create_coarse_triangulations;
+
+  // Repartitioning (agglomeration) of the automatically created coarse triangulations of a
+  // distributed triangulation: each coarse level gets at least `coarse_grain_size` cells per MPI
+  // rank, and the number of ranks shrinks by at most a factor of `coarse_max_growth` from one
+  // level to the next coarser one. Large values agglomerate the coarse levels onto few ranks.
+  unsigned int coarse_grain_size;
+  unsigned int coarse_max_growth;
 };
 
 } // namespace ExaDG

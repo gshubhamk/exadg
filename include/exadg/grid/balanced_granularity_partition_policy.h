@@ -37,8 +37,10 @@ class BalancedGranularityPartitionPolicy
   : public dealii::RepartitioningPolicyTools::Base<dim, spacedim>
 {
 public:
-  BalancedGranularityPartitionPolicy(unsigned int const n_mpi_processes)
-    : n_mpi_processes_per_level{n_mpi_processes}
+  BalancedGranularityPartitionPolicy(unsigned int const n_mpi_processes,
+                                     unsigned int const grain_size = 200,
+                                     unsigned int const max_growth = 8)
+    : n_mpi_processes_per_level{n_mpi_processes}, grain_size(grain_size), max_growth(max_growth)
   {
   }
 
@@ -55,8 +57,12 @@ public:
     // not immediately go to 200 cells per rank, but limit the growth by a
     // factor of 8, which limits makes sure that we do not create too many
     // messages for individual MPI processes.
-    unsigned int const grain_size_limit =
-      std::min<unsigned int>(200, 8 * n_cells / n_mpi_processes_per_level.back() + 1);
+    unsigned int const grain_size_limit = static_cast<unsigned int>(
+      std::min<dealii::types::global_cell_index>(grain_size,
+                                                 static_cast<dealii::types::global_cell_index>(
+                                                   max_growth) *
+                                                     n_cells / n_mpi_processes_per_level.back() +
+                                                   1));
 
     dealii::RepartitioningPolicyTools::MinimalGranularityPolicy<dim, spacedim> partitioning_policy(
       grain_size_limit);
@@ -66,11 +72,19 @@ public:
     // The vector 'partitions' contains the partition numbers. To get the
     // number of partitions, we take the infinity norm.
     n_mpi_processes_per_level.push_back(static_cast<unsigned int>(partitions.linfty_norm()) + 1);
+
+    if(dealii::Utilities::MPI::this_mpi_process(tria_coarse_in.get_mpi_communicator()) == 0)
+      std::cout << "  Coarse triangulation: " << n_cells << " cells on "
+                << n_mpi_processes_per_level.back() << " MPI ranks" << std::endl;
+
     return partitions;
   }
 
 private:
   mutable std::vector<unsigned int> n_mpi_processes_per_level;
+
+  unsigned int const grain_size;
+  unsigned int const max_growth;
 };
 } // namespace ExaDG
 

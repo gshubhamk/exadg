@@ -124,12 +124,22 @@ public:
       prm.add_parameter("CreateCoarseTriangulations",
                         create_coarse_triangulations,
                         "Pressure MG: repartition coarse levels to fewer ranks (agglomeration).");
+      prm.add_parameter("CoarseGrainSize",
+                        coarse_grain_size,
+                        "Agglomeration: minimum number of cells per rank on coarse levels.");
+      prm.add_parameter("CoarseMaxGrowth",
+                        coarse_max_growth,
+                        "Agglomeration: max. reduction factor of the rank count per level.");
       prm.add_parameter("StaleGhostMaxLevel",
                         stale_ghost_max_level,
                         "Pressure MG: stale ghosts in the smoother on levels 1..this (0 = off).");
       prm.add_parameter("StaleGhostExchangePeriod",
                         stale_ghost_exchange_period,
                         "Pressure MG: ghost exchange in every n-th product of a smoother call.");
+      prm.add_parameter("PressureSolverFGMRES",
+                        pressure_solver_fgmres,
+                        "Pressure Poisson: FGMRES instead of CG (needed for non-symmetric "
+                        "preconditioners such as stale-ghost smoothing).");
     }
     prm.leave_subsection();
   }
@@ -208,6 +218,8 @@ private:
     this->param.grid.triangulation_type = TriangulationType::Distributed;
     // coarse-level agglomeration: separate coarse triangulations, repartitioned to fewer ranks
     this->param.grid.create_coarse_triangulations = create_coarse_triangulations;
+    this->param.grid.coarse_grain_size            = coarse_grain_size;
+    this->param.grid.coarse_max_growth            = coarse_max_growth;
     this->param.spatial_discretization  = SpatialDiscretization::L2;
     this->param.degree_p                = DegreePressure::MixedOrder;
 
@@ -256,7 +268,11 @@ private:
 
     // pressure Poisson equation
     this->param.solver_data_pressure_poisson =
-      SolverData(1000, ABS_TOL, REL_TOL, LinearSolver::CG, 100);
+      SolverData(1000,
+                 ABS_TOL,
+                 REL_TOL,
+                 pressure_solver_fgmres ? LinearSolver::FGMRES : LinearSolver::CG,
+                 100);
     this->param.preconditioner_pressure_poisson      = PreconditionerPressurePoisson::Multigrid;
     this->param.multigrid_data_pressure_poisson.type = MultigridType::cphMG;
     this->param.multigrid_data_pressure_poisson.stale_ghost_max_level = stale_ghost_max_level;
@@ -579,6 +595,9 @@ private:
   unsigned int stale_ghost_max_level       = 0;
   unsigned int stale_ghost_exchange_period = 1000;
   bool         create_coarse_triangulations = false;
+  bool         pressure_solver_fgmres       = false;
+  unsigned int coarse_grain_size            = 200;
+  unsigned int coarse_max_growth            = 8;
   double const left = -dealii::numbers::PI * L, right = dealii::numbers::PI * L;
 
   // viscosity
