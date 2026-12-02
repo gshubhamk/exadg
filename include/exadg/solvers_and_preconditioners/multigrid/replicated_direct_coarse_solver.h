@@ -33,6 +33,7 @@
 
 // ExaDG
 #include <exadg/solvers_and_preconditioners/multigrid/coarse_grid_solvers.h>
+#include <exadg/solvers_and_preconditioners/multigrid/split_phase_coarse_solver.h>
 
 namespace ExaDG
 {
@@ -49,7 +50,10 @@ namespace ExaDG
  * a constrained DoF in case of a pure Neumann/periodic problem (as done for continuous elements).
  */
 template<typename Operator>
-class MGCoarseReplicatedDirect : public CoarseGridSolverBase<Operator>
+class MGCoarseReplicatedDirect
+  : public CoarseGridSolverBase<Operator>,
+    public SplitPhaseCoarseSolver<
+      dealii::LinearAlgebra::distributed::Vector<typename Operator::value_type>>
 {
 public:
   typedef typename Operator::value_type                               MultigridNumber;
@@ -206,8 +210,58 @@ public:
                    displacements.data(),
                    MPI_DOUBLE,
                    comm);
+    time_gather += MPI_Wtime() - t0;
 
+    local_solve(dst);
+  }
+
+  /**
+   * Starts the non-blocking gather of the coarse right-hand side (MPI_Iallgatherv).
+   */
+  void
+  start(VectorType const & src) const final
+  {
+    AssertThrow(request == MPI_REQUEST_NULL,
+                dealii::ExcMessage("MGCoarseReplicatedDirect: start() called twice."));
+
+    unsigned int const n_local = src.locally_owned_size();
+    for(unsigned int i = 0; i < n_local; ++i)
+      rhs_local[i] = src.local_element(i);
+
+    MPI_Iallgatherv(rhs_local.data(),
+                    static_cast<int>(n_local),
+                    MPI_DOUBLE,
+                    rhs_full.data(),
+                    counts.data(),
+                    displacements.data(),
+                    MPI_DOUBLE,
+                    comm,
+                    &request);
+  }
+
+  /**
+   * Waits for the gather and computes the locally owned part of the coarse solution. The measured
+   * gather time is the time spent waiting, i.e., the part of the communication not hidden behind
+   * other work between start() and finish().
+   */
+  void
+  finish(VectorType & dst) const final
+  {
+    double const t0 = MPI_Wtime();
+    MPI_Wait(&request, MPI_STATUS_IGNORE);
+    time_gather += MPI_Wtime() - t0;
+
+    local_solve(dst);
+  }
+
+private:
+  // computes the locally owned part of the coarse solution from the gathered right-hand side
+  void
+  local_solve(VectorType & dst) const
+  {
     double const t1 = MPI_Wtime();
+
+    unsigned int const n_local = dst.locally_owned_size();
     unsigned int const offset =
       displacements[dealii::Utilities::MPI::this_mpi_process(comm)];
     if(use_dense_inverse)
@@ -234,19 +288,19 @@ public:
         dst.local_element(i) = static_cast<MultigridNumber>(solution(offset + i));
 #endif
     }
-    double const t2 = MPI_Wtime();
-    time_gather += t1 - t0;
-    time_solve += t2 - t1;
+    (void)offset;
+    time_solve += MPI_Wtime() - t1;
     ++n_solves;
   }
 
+public:
   ~MGCoarseReplicatedDirect()
   {
     int finalized = 0;
     MPI_Finalized(&finalized);
     if(not finalized and n_solves > 0 and dealii::Utilities::MPI::this_mpi_process(comm) == 0)
       std::cout << "Replicated direct coarse solver (rank 0): " << n_solves << " solves, "
-                << "allgather " << 1e6 * time_gather / n_solves << " us, local solve "
+                << "allgather (wait) " << 1e6 * time_gather / n_solves << " us, local solve "
                 << 1e6 * time_solve / n_solves << " us per solve" << std::endl;
   }
 
@@ -268,6 +322,7 @@ private:
 #endif
 
   mutable std::vector<double>    rhs_local, rhs_full;
+  mutable MPI_Request            request = MPI_REQUEST_NULL;
   mutable double                 time_gather = 0., time_solve = 0.;
   mutable unsigned long          n_solves    = 0;
   mutable dealii::Vector<double> solution;

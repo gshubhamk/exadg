@@ -145,6 +145,18 @@ public:
                         coarse_solver_cg,
                         "Pressure MG: distributed CG coarse solve (PointJacobi, rel. tol. 1e-3) "
                         "instead of the default Chebyshev coarse solve.");
+      prm.add_parameter("AdditiveLevels",
+                        additive_levels,
+                        "Pressure MG: number of levels above the coarse level that are treated "
+                        "additively together with the coarse solve (0 = V-cycle).");
+      prm.add_parameter("OverlapCoarseSolve",
+                        overlap_coarse_solve,
+                        "Pressure MG, additive cycle: overlap the coarse-solve communication with "
+                        "the smoothing (needs CoarseSolverReplicatedDirect).");
+      prm.add_parameter("AdditiveHybrid",
+                        additive_hybrid,
+                        "Pressure MG, additive cycle: post-smoothing on the top additive level "
+                        "after the coarser corrections (not symmetric, use PressureSolverFGMRES).");
       prm.add_parameter("PressureSolverFGMRES",
                         pressure_solver_fgmres,
                         "Pressure Poisson: FGMRES instead of CG (needed for non-symmetric "
@@ -294,6 +306,9 @@ private:
         MultigridCoarseGridPreconditioner::PointJacobi;
       this->param.multigrid_data_pressure_poisson.coarse_problem.solver_data.rel_tol = 1.e-3;
     }
+    this->param.multigrid_data_pressure_poisson.additive_levels      = additive_levels;
+    this->param.multigrid_data_pressure_poisson.overlap_coarse_solve = overlap_coarse_solve;
+    this->param.multigrid_data_pressure_poisson.additive_hybrid      = additive_hybrid;
     this->param.multigrid_data_pressure_poisson.stale_ghost_max_level = stale_ghost_max_level;
     this->param.multigrid_data_pressure_poisson.stale_ghost_exchange_period =
       stale_ghost_exchange_period;
@@ -617,6 +632,9 @@ private:
   bool         pressure_solver_fgmres       = false;
   bool         coarse_solver_replicated_direct = false;
   bool         coarse_solver_cg                = false;
+  unsigned int additive_levels                 = 0;
+  bool         overlap_coarse_solve            = false;
+  bool         additive_hybrid                 = false;
   unsigned int coarse_grain_size            = 200;
   unsigned int coarse_max_growth            = 8;
   double const left = -dealii::numbers::PI * L, right = dealii::numbers::PI * L;

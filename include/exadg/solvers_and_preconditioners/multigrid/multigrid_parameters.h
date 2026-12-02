@@ -265,7 +265,10 @@ struct MultigridData
       smoother_data(SmootherData()),
       coarse_problem(CoarseGridData()),
       stale_ghost_max_level(0),
-      stale_ghost_exchange_period(1000)
+      stale_ghost_exchange_period(1000),
+      additive_levels(0),
+      overlap_coarse_solve(false),
+      additive_hybrid(false)
   {
   }
 
@@ -289,6 +292,13 @@ struct MultigridData
     {
       print_parameter(pcout, "Stale ghosts in smoother up to level", stale_ghost_max_level);
       print_parameter(pcout, "Stale ghosts exchange period", stale_ghost_exchange_period);
+    }
+
+    if(additive_levels > 0)
+    {
+      print_parameter(pcout, "Additive cycle on coarsest levels", additive_levels);
+      print_parameter(pcout, "Overlap coarse solve", overlap_coarse_solve);
+      print_parameter(pcout, "Additive hybrid (post-smoothing)", additive_hybrid);
     }
   }
 
@@ -328,6 +338,19 @@ struct MultigridData
   // smoother application means one exchange per application.
   unsigned int stale_ghost_max_level;
   unsigned int stale_ghost_exchange_period;
+
+  // Additive cycle: the coarsest additive_levels + 1 levels (i.e. the levels 0, ...,
+  // additive_levels) are treated additively (BPX-type, symmetrized smoother on each level,
+  // corrections summed), the finer levels with the usual V-cycle. 0 = standard V-cycle.
+  unsigned int additive_levels;
+
+  // In the additive cycle: start the communication of the coarse solve before the smoothing of
+  // the additive levels and complete it afterwards (requires the ReplicatedDirect coarse solver).
+  bool overlap_coarse_solve;
+
+  // In the additive cycle: hybrid variant with post-smoothing on the top level of the additive
+  // block after the corrections of the coarser levels have been added (not symmetric).
+  bool additive_hybrid;
 };
 
 } // namespace ExaDG

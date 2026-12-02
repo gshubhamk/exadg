@@ -960,7 +960,15 @@ void
 MultigridPreconditionerBase<dim, Number, MultigridNumber>::initialize_multigrid_algorithm()
 {
   multigrid_algorithm = std::make_shared<MultigridAlgorithm<VectorTypeMG, Operator, Smoother>>(
-    operators, *coarse_grid_solver, *transfers, smoothers, mpi_comm);
+    operators,
+    *coarse_grid_solver,
+    *transfers,
+    smoothers,
+    mpi_comm,
+    1,
+    data.additive_levels,
+    data.overlap_coarse_solve,
+    data.additive_hybrid);
 
   // labels for the per-level timings (only printed with EXADG_MULTIGRID_TIMING)
   for(unsigned int level = 0; level < level_info.size(); ++level)

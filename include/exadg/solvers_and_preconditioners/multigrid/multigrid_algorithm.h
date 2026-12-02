@@ -32,6 +32,7 @@
 #include <deal.II/multigrid/multigrid.h>
 
 // ExaDG
+#include <exadg/solvers_and_preconditioners/multigrid/split_phase_coarse_solver.h>
 #include <exadg/solvers_and_preconditioners/multigrid/transfer_base.h>
 #include <exadg/utilities/timer_tree.h>
 
@@ -59,7 +60,10 @@ public:
                      MultigridTransferBase<VectorType> const &                    transfer,
                      dealii::MGLevelObject<std::shared_ptr<SmootherType>> const & smoother,
                      MPI_Comm const &                                             comm,
-                     unsigned int const                                           n_cycles = 1)
+                     unsigned int const                                           n_cycles = 1,
+                     unsigned int const additive_levels      = 0,
+                     bool const         overlap_coarse_solve = false,
+                     bool const         additive_hybrid      = false)
     : minlevel(matrix.min_level()),
       maxlevel(matrix.max_level()),
       defect(minlevel, maxlevel),
@@ -70,9 +74,20 @@ public:
       transfer(transfer),
       smoother(&smoother, typeid(*this).name()),
       mpi_comm(comm),
-      n_cycles(n_cycles)
+      n_cycles(n_cycles),
+      additive_top_level(std::min(minlevel + additive_levels, maxlevel)),
+      split_phase_coarse(nullptr),
+      additive_hybrid(additive_hybrid)
   {
     AssertThrow(n_cycles == 1, dealii::ExcNotImplemented());
+
+    if(additive_levels > 0 and overlap_coarse_solve)
+    {
+      split_phase_coarse = dynamic_cast<SplitPhaseCoarseSolver<VectorType> const *>(&coarse);
+      AssertThrow(split_phase_coarse != nullptr,
+                  dealii::ExcMessage("Overlapping the coarse solve requires a coarse-grid solver "
+                                     "with split-phase communication (ReplicatedDirect)."));
+    }
 
     for(unsigned int level = minlevel; level <= maxlevel; ++level)
     {
@@ -205,8 +220,15 @@ private:
     } while(false)
 #endif
 
+    // additive treatment of the levels minlevel, ..., additive_top_level
+    if(additive_top_level > minlevel and level == additive_top_level)
+    {
+      AssertThrow(not multigrid_is_a_solver,
+                  dealii::ExcMessage("The additive cycle is only implemented as preconditioner."));
+      additive_cycle(level);
+    }
     // call coarse grid solver
-    if(level == minlevel)
+    else if(level == minlevel)
     {
       (*coarse)(level, solution[level], defect[level]);
       EXADG_MG_LAP("Coarse-grid solver");
@@ -253,6 +275,81 @@ private:
       (*smoother)[level]->step(solution[level], defect[level]);
       EXADG_MG_LAP("Post-smoothing");
     }
+
+#undef EXADG_MG_LAP
+  }
+
+  /**
+   * Additive (BPX-type) treatment of the levels minlevel, ..., top: the defect of level top is
+   * restricted to all coarser levels at once, every level l > minlevel computes its correction
+   * with the symmetrized smoother (pre- and post-smoothing, i.e., S + S - S A S), the coarsest
+   * level with the coarse-grid solver, and the corrections are prolongated and summed. The
+   * corrections of the different levels are independent of each other, and the result is
+   * symmetric (restriction = transpose of prolongation), so CG can be used as outer solver. With a
+   * split-phase coarse solver, the communication of the coarse solve overlaps with the smoothing.
+   */
+  void
+  additive_cycle(unsigned int const top) const
+  {
+#if EXADG_MULTIGRID_TIMING
+    dealii::Timer       timer;
+    std::string const & name = level_names[top];
+    auto const          lap  = [&](char const * phase) {
+      double const t = timer.wall_time();
+      timer_tree->insert({"Multigrid", name, phase}, t);
+      timer_tree->insert({"Multigrid", name}, t);
+      timer.restart();
+    };
+#  define EXADG_MG_LAP(phase) lap(phase)
+#else
+#  define EXADG_MG_LAP(phase) \
+    do                        \
+    {                         \
+    } while(false)
+#endif
+
+    // restriction of the defect to all coarser levels of the additive block
+    for(unsigned int l = top; l > minlevel; --l)
+      transfer.restrict_and_add(l, defect[l - 1], defect[l]);
+    EXADG_MG_LAP("Additive: restriction");
+
+    if(split_phase_coarse)
+    {
+      split_phase_coarse->start(defect[minlevel]);
+      EXADG_MG_LAP("Additive: coarse start");
+    }
+    else
+    {
+      (*coarse)(minlevel, solution[minlevel], defect[minlevel]);
+      EXADG_MG_LAP("Coarse-grid solver");
+    }
+
+    // independent smoothing corrections, finest level first (overlaps with the coarse solve). In
+    // the hybrid variant, only the pre-smoothing is done here.
+    for(unsigned int l = top; l > minlevel; --l)
+    {
+      (*smoother)[l]->vmult(solution[l], defect[l]);
+      if(not additive_hybrid)
+        (*smoother)[l]->step(solution[l], defect[l]);
+    }
+    EXADG_MG_LAP("Additive: smoothing");
+
+    if(split_phase_coarse)
+    {
+      split_phase_coarse->finish(solution[minlevel]);
+      EXADG_MG_LAP("Additive: coarse finish");
+    }
+
+    // sum up the corrections. Hybrid variant: post-smoothing on each level after the correction
+    // of the coarser levels has been added (as in the V-cycle; only the coarse right-hand sides
+    // are computed from the unsmoothed defect). Not symmetric -> use a flexible outer solver.
+    for(unsigned int l = minlevel + 1; l <= top; ++l)
+    {
+      transfer.prolongate_and_add(l, solution[l], solution[l - 1]);
+      if(additive_hybrid)
+        (*smoother)[l]->step(solution[l], defect[l]);
+    }
+    EXADG_MG_LAP("Additive: prolongation (+ post-smoothing)");
 
 #undef EXADG_MG_LAP
   }
@@ -306,6 +403,23 @@ private:
   MPI_Comm const mpi_comm;
 
   unsigned int const n_cycles;
+
+  /**
+   * The levels minlevel, ..., additive_top_level are treated additively (no additive treatment
+   * if additive_top_level == minlevel).
+   */
+  unsigned int const additive_top_level;
+
+  /**
+   * Non-null if the coarse solve is split into start() and finish() in the additive cycle.
+   */
+  SplitPhaseCoarseSolver<VectorType> const * split_phase_coarse;
+
+  /**
+   * Hybrid additive cycle: post-smoothing on the top level of the additive block after summing up
+   * the corrections of the coarser levels.
+   */
+  bool const additive_hybrid;
 
   std::shared_ptr<TimerTree> timer_tree;
 
