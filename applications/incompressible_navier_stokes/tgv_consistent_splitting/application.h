@@ -141,6 +141,10 @@ public:
                         "Pressure MG: exact coarse solve, LU-factorized redundantly on all ranks "
                         "(one allgather per coarse solve). Use with a coarse mesh of a few "
                         "hundred cells (NCoarseCells1D).");
+      prm.add_parameter("CoarseSolverCG",
+                        coarse_solver_cg,
+                        "Pressure MG: distributed CG coarse solve (PointJacobi, rel. tol. 1e-3) "
+                        "instead of the default Chebyshev coarse solve.");
       prm.add_parameter("PressureSolverFGMRES",
                         pressure_solver_fgmres,
                         "Pressure Poisson: FGMRES instead of CG (needed for non-symmetric "
@@ -283,6 +287,13 @@ private:
     if(coarse_solver_replicated_direct)
       this->param.multigrid_data_pressure_poisson.coarse_problem.solver =
         MultigridCoarseGridSolver::ReplicatedDirect;
+    else if(coarse_solver_cg)
+    {
+      this->param.multigrid_data_pressure_poisson.coarse_problem.solver = MultigridCoarseGridSolver::CG;
+      this->param.multigrid_data_pressure_poisson.coarse_problem.preconditioner =
+        MultigridCoarseGridPreconditioner::PointJacobi;
+      this->param.multigrid_data_pressure_poisson.coarse_problem.solver_data.rel_tol = 1.e-3;
+    }
     this->param.multigrid_data_pressure_poisson.stale_ghost_max_level = stale_ghost_max_level;
     this->param.multigrid_data_pressure_poisson.stale_ghost_exchange_period =
       stale_ghost_exchange_period;
@@ -605,6 +616,7 @@ private:
   bool         create_coarse_triangulations = false;
   bool         pressure_solver_fgmres       = false;
   bool         coarse_solver_replicated_direct = false;
+  bool         coarse_solver_cg                = false;
   unsigned int coarse_grain_size            = 200;
   unsigned int coarse_max_growth            = 8;
   double const left = -dealii::numbers::PI * L, right = dealii::numbers::PI * L;

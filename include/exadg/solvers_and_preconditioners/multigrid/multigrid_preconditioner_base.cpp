@@ -541,6 +541,12 @@ MultigridPreconditionerBase<dim, Number, MultigridNumber>::
           affine_constraints_own->add_line(fixed_dof);
       }
 
+      // Note: on repartitioned (agglomerated) coarse triangulations with several coarse cells and
+      // periodic boundaries, a rank does not see all periodic face pairs touching its locally
+      // relevant DoFs, so the periodicity constraints of some ghost DoFs may be missing.
+      // AffineConstraints::make_consistent_in_parallel() does not help: the ranks resolve the
+      // periodic chains of edge/corner DoFs differently, which leads to cyclic constraints and
+      // an endless loop in close().
       affine_constraints_own->close();
 
       constraints[l].reset(affine_constraints_own);

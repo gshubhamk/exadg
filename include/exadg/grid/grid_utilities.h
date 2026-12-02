@@ -30,6 +30,10 @@
 #include <deal.II/grid/grid_tools.h>
 #include <deal.II/multigrid/mg_transfer_global_coarsening.h>
 
+// C++
+#include <set>
+#include <tuple>
+
 // ExaDG
 #include <exadg/grid/balanced_granularity_partition_policy.h>
 #include <exadg/grid/grid.h>
@@ -328,10 +332,38 @@ create_coarse_triangulations_automatically_from_fine_triangulation(
   // we remove the last entry of the vector.
   coarse_triangulations_const.pop_back();
 
+  // The periodic face pairs are defined on the coarse cells of a triangulation. The coarse
+  // triangulations created above may be repartitioned (parallel::fullydistributed) and then only
+  // contain the locally relevant coarse cells in a local numbering, so the pairs of the fine
+  // triangulation cannot simply be copied (this only works with a single coarse cell). Instead,
+  // the pairs are collected again on each coarse triangulation, with the boundary ids and
+  // directions of the fine pairs. collect_periodic_faces() tolerates unmatched faces in case of
+  // fully distributed triangulations.
+  std::set<std::tuple<dealii::types::boundary_id, dealii::types::boundary_id, unsigned int>>
+    periodic_boundaries;
+  for(auto const & pair : fine_periodic_face_pairs)
+    periodic_boundaries.emplace(pair.cell[0]->face(pair.face_idx[0])->boundary_id(),
+                                pair.cell[1]->face(pair.face_idx[1])->boundary_id(),
+                                pair.face_idx[0] / 2);
+
   coarse_periodic_face_pairs.resize(coarse_triangulations_const.size());
   for(unsigned int level = 0; level < coarse_periodic_face_pairs.size(); ++level)
   {
-    coarse_periodic_face_pairs[level] = fine_periodic_face_pairs;
+    coarse_periodic_face_pairs[level].clear();
+    for(auto const & [b_id_0, b_id_1, direction] : periodic_boundaries)
+    {
+      if(b_id_0 == b_id_1)
+        dealii::GridTools::collect_periodic_faces(*coarse_triangulations_const[level],
+                                                  b_id_0,
+                                                  direction,
+                                                  coarse_periodic_face_pairs[level]);
+      else
+        dealii::GridTools::collect_periodic_faces(*coarse_triangulations_const[level],
+                                                  b_id_0,
+                                                  b_id_1,
+                                                  direction,
+                                                  coarse_periodic_face_pairs[level]);
+    }
   }
 }
 
