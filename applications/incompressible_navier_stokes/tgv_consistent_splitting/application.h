@@ -138,13 +138,18 @@ public:
                         "Pressure MG: ghost exchange in every n-th product of a smoother call.");
       prm.add_parameter("CoarseSolverReplicatedDirect",
                         coarse_solver_replicated_direct,
-                        "Pressure MG: exact coarse solve, LU-factorized redundantly on all ranks "
-                        "(one allgather per coarse solve). Use with a coarse mesh of a few "
-                        "hundred cells (NCoarseCells1D).");
+                        "Pressure MG: exact coarse solve with a precomputed inverse distributed "
+                        "by rows (one collective per coarse solve). Use with a coarse mesh of a "
+                        "few hundred cells (NCoarseCells1D).");
       prm.add_parameter("CoarseSolverCG",
                         coarse_solver_cg,
                         "Pressure MG: distributed CG coarse solve (PointJacobi, rel. tol. 1e-3) "
-                        "instead of the default Chebyshev coarse solve.");
+                        "instead of the default Chebyshev coarse solve. Together with "
+                        "CoarseSolverAMG: CG preconditioned by one ML AMG V-cycle.");
+      prm.add_parameter("CoarseSolverAMG",
+                        coarse_solver_amg,
+                        "Pressure MG: Trilinos ML AMG coarse solve (one V-cycle, ILU smoother, "
+                        "Amesos-KLU on the coarsest AMG level), as in other ExaDG applications.");
       prm.add_parameter("EnergySpectrum",
                         energy_spectrum,
                         "Evaluate the kinetic energy spectrum (FFTW) every 0.5 time units.");
@@ -302,6 +307,32 @@ private:
     if(coarse_solver_replicated_direct)
       this->param.multigrid_data_pressure_poisson.coarse_problem.solver =
         MultigridCoarseGridSolver::ReplicatedDirect;
+    else if(coarse_solver_amg)
+    {
+#ifdef DEAL_II_WITH_TRILINOS
+      auto & coarse = this->param.multigrid_data_pressure_poisson.coarse_problem;
+      coarse.amg_data.amg_type                = AMGType::ML;
+      coarse.amg_data.ml_data.smoother_type   = "ILU";
+      coarse.amg_data.ml_data.smoother_sweeps = 1;
+      coarse.amg_data.ml_data.n_cycles        = 1;
+      coarse.amg_data.ml_data.coarse_type     = "Amesos-KLU";
+      if(coarse_solver_cg)
+      {
+        // CG preconditioned by one AMG V-cycle (Fehn et al., hybrid multigrid)
+        coarse.solver              = MultigridCoarseGridSolver::CG;
+        coarse.preconditioner      = MultigridCoarseGridPreconditioner::AMG;
+        coarse.solver_data.rel_tol = 1.e-3;
+      }
+      else
+      {
+        // one AMG V-cycle as coarse solver (as in flow_past_sphere)
+        coarse.solver = MultigridCoarseGridSolver::AMG;
+      }
+#else
+      AssertThrow(false,
+                  dealii::ExcMessage("CoarseSolverAMG needs deal.II with Trilinos (ML)."));
+#endif
+    }
     else if(coarse_solver_cg)
     {
       this->param.multigrid_data_pressure_poisson.coarse_problem.solver = MultigridCoarseGridSolver::CG;
@@ -635,6 +666,7 @@ private:
   bool         pressure_solver_fgmres       = false;
   bool         coarse_solver_replicated_direct = false;
   bool         coarse_solver_cg                = false;
+  bool         coarse_solver_amg               = false;
   unsigned int additive_levels                 = 0;
   bool         energy_spectrum                 = true;
   bool         overlap_coarse_solve            = false;
