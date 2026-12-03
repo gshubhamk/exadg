@@ -145,6 +145,9 @@ public:
                         coarse_solver_cg,
                         "Pressure MG: distributed CG coarse solve (PointJacobi, rel. tol. 1e-3) "
                         "instead of the default Chebyshev coarse solve.");
+      prm.add_parameter("EnergySpectrum",
+                        energy_spectrum,
+                        "Evaluate the kinetic energy spectrum (FFTW) every 0.5 time units.");
       prm.add_parameter("AdditiveLevels",
                         additive_levels,
                         "Pressure MG: number of levels above the coarse level that are treated "
@@ -573,7 +576,7 @@ private:
 
     // kinetic energy spectrum
     bool const do_fftw_during_simulation                                    = true;
-    pp_data.kinetic_energy_spectrum_data.time_control_data.is_active        = true;
+    pp_data.kinetic_energy_spectrum_data.time_control_data.is_active        = energy_spectrum;
     pp_data.kinetic_energy_spectrum_data.time_control_data.trigger_interval = 0.5;
     pp_data.kinetic_energy_spectrum_data.time_control_data.start_time       = start_time;
     pp_data.kinetic_energy_spectrum_data.do_fftw                 = do_fftw_during_simulation;
@@ -633,6 +636,7 @@ private:
   bool         coarse_solver_replicated_direct = false;
   bool         coarse_solver_cg                = false;
   unsigned int additive_levels                 = 0;
+  bool         energy_spectrum                 = true;
   bool         overlap_coarse_solve            = false;
   bool         additive_hybrid                 = false;
   unsigned int coarse_grain_size            = 200;

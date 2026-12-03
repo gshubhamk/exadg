@@ -22,6 +22,11 @@
 #ifndef EXADG_SOLVERS_AND_PRECONDITIONERS_MULTIGRID_REPLICATED_DIRECT_COARSE_SOLVER_H_
 #define EXADG_SOLVERS_AND_PRECONDITIONERS_MULTIGRID_REPLICATED_DIRECT_COARSE_SOLVER_H_
 
+// C++
+#include <algorithm>
+#include <cstdlib>
+#include <string>
+
 // deal.II
 #include <deal.II/base/mpi.h>
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
@@ -65,6 +70,10 @@ public:
                            unsigned int     max_size = 5000)
     : coarse_operator(coarse_operator_in), comm(comm_in), max_size(max_size)
   {
+    // communication of the split-phase (overlapped) variant: allreduce (default) or allgatherv
+    char const * env      = std::getenv("EXADG_SPLIT_PHASE_COLLECTIVE");
+    split_phase_allreduce = not(env != nullptr and std::string(env) == "allgatherv");
+
     if(initialize)
       update();
   }
@@ -189,7 +198,8 @@ public:
 
     if(dealii::Utilities::MPI::this_mpi_process(comm) == 0)
       std::cout << "  Replicated direct coarse solver: " << n << " DoFs, " << method
-                << ", on each of " << n_procs << " ranks" << std::endl;
+                << ", on each of " << n_procs << " ranks (split-phase collective: "
+                << (split_phase_allreduce ? "Iallreduce" : "Iallgatherv") << ")" << std::endl;
   }
 
   void
@@ -225,18 +235,35 @@ public:
                 dealii::ExcMessage("MGCoarseReplicatedDirect: start() called twice."));
 
     unsigned int const n_local = src.locally_owned_size();
-    for(unsigned int i = 0; i < n_local; ++i)
-      rhs_local[i] = src.local_element(i);
 
-    MPI_Iallgatherv(rhs_local.data(),
-                    static_cast<int>(n_local),
-                    MPI_DOUBLE,
-                    rhs_full.data(),
-                    counts.data(),
-                    displacements.data(),
-                    MPI_DOUBLE,
-                    comm,
-                    &request);
+    if(split_phase_allreduce)
+    {
+      // Non-blocking allgatherv implementations often use a ring algorithm (p-1 steps) that only
+      // progresses inside MPI calls. An allreduce (sum) of the zero-padded vector gives the same
+      // result and typically uses recursive doubling (log p steps) for small messages.
+      std::fill(rhs_full.begin(), rhs_full.end(), 0.);
+      unsigned int const offset = displacements[dealii::Utilities::MPI::this_mpi_process(comm)];
+      for(unsigned int i = 0; i < n_local; ++i)
+        rhs_full[offset + i] = src.local_element(i);
+
+      MPI_Iallreduce(
+        MPI_IN_PLACE, rhs_full.data(), static_cast<int>(n), MPI_DOUBLE, MPI_SUM, comm, &request);
+    }
+    else
+    {
+      for(unsigned int i = 0; i < n_local; ++i)
+        rhs_local[i] = src.local_element(i);
+
+      MPI_Iallgatherv(rhs_local.data(),
+                      static_cast<int>(n_local),
+                      MPI_DOUBLE,
+                      rhs_full.data(),
+                      counts.data(),
+                      displacements.data(),
+                      MPI_DOUBLE,
+                      comm,
+                      &request);
+    }
   }
 
   /**
@@ -323,6 +350,7 @@ private:
 
   mutable std::vector<double>    rhs_local, rhs_full;
   mutable MPI_Request            request = MPI_REQUEST_NULL;
+  bool                           split_phase_allreduce = true;
   mutable double                 time_gather = 0., time_solve = 0.;
   mutable unsigned long          n_solves    = 0;
   mutable dealii::Vector<double> solution;
