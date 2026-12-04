@@ -150,6 +150,7 @@ public:
                         coarse_solver_amg,
                         "Pressure MG: Trilinos ML AMG coarse solve (one V-cycle, ILU smoother, "
                         "Amesos-KLU on the coarsest AMG level), as in other ExaDG applications.");
+      prm.add_parameter("CFL", cfl, "CFL number of the adaptive time step (default 0.4).");
       prm.add_parameter("EnergySpectrum",
                         energy_spectrum,
                         "Evaluate the kinetic energy spectrum (FFTW) every 0.5 time units.");
@@ -223,7 +224,7 @@ private:
     this->param.calculation_of_time_step_size          = TimeStepCalculation::CFL;
     this->param.adaptive_time_stepping_limiting_factor = 3.0;
     this->param.max_velocity                           = max_velocity;
-    this->param.cfl                                    = 0.4;
+    this->param.cfl                                    = cfl;
     this->param.cfl_exponent_fe_degree_velocity        = 1.5;
     this->param.time_step_size                         = 1.0e-3;
 
@@ -669,6 +670,7 @@ private:
   bool         coarse_solver_amg               = false;
   unsigned int additive_levels                 = 0;
   bool         energy_spectrum                 = true;
+  double       cfl                             = 0.4;
   bool         overlap_coarse_solve            = false;
   bool         additive_hybrid                 = false;
   unsigned int coarse_grain_size            = 200;
